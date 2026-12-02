@@ -1256,6 +1256,7 @@ defineSet({
 // =====================================================================
 let pilotCrash = false;
 let recoverBar = -1;
+let muteBar = -1;   // the Mute's full mute: bar line where the band comes back; -1 = not muted
 let baseBpm = 128;
 let windupEnd = 0;
 let specialPending = false, specialPhase = null, specialBar = -1, specialCrash = false, mixLoud = false, specialAbort = false;
@@ -1281,6 +1282,7 @@ function tick(time) {
 
   if (inBar === 0 && recoverBar >= 0 && absBar >= recoverBar) recoverAll(time);
   ambTick(time, inBar);
+  if (inBar === 0 && muteBar >= 0 && absBar >= muteBar) endFullMute(time);
   if (inBar === 0) unsilence(time, absBar);
 
   if (inBar === 0) {
@@ -1309,6 +1311,7 @@ function tick(time) {
       if (r.idle >= 2) { dropSet(id); continue; }   // nothing of this set worn for 2 bars: shut it down
       let g = loud ? 1.7 : pilotNow ? 0.85 + 0.15 * coh : 0.6 + 0.25 * coh;
       if (loudSet && !loud) g *= 0.35;
+      if (muteBar >= 0) g = 0;   // the Mute's silence wave: the whole band is cut
       const lp = loud ? 16000 : pilotNow ? 9000 : 1800 + 3200 * coh;
       ramp(r.bus.gain, g, time, 0.03, time);
       r.lp.frequency.cancelScheduledValues(time); r.lp.frequency.setValueAtTime(r.lp.frequency.getValueAtTime(time), time); r.lp.frequency.exponentialRampToValueAtTime(lp, time + 0.05);
@@ -2075,6 +2078,7 @@ function spread(n, gap, dmg, color) { const base = aimAngle(); for (let i = 0; i
 function onMusic(type, a) {
   if (type === "beat") beatPulse = 1;
   if (!run || run.mode !== "fight" || paused) return;
+  if (fullyMuted() && type !== "bar" && type !== "beat") return;   // fully muted: nothing you play fires
   const pw = power(), C = id => byId(id).color;
   const elId = { flute: "flute", drop: "drop", taiko: "taiko", funk: "funk", strings: "strings" }[type];
   if (type === "arp") return withEl("lightning", () => musicAttack(type, a, pw, C));
@@ -2116,7 +2120,7 @@ function musicAttack(type, a, pw, C) {
 const hookLast = {};
 // Set attacks draw bolder than layer attacks (filled rings, glowing shots) so a worn set reads on screen as well as in the mix
 let gearFx = false;
-function onGear(setId, inst) { const n0 = fx.length; gearFx = true; try { onGear0(setId, inst); } finally { gearFx = false; } for (let i = n0; i < fx.length; i++) fx[i].bold = true; }
+function onGear(setId, inst) { if (fullyMuted()) return; const n0 = fx.length; gearFx = true; try { onGear0(setId, inst); } finally { gearFx = false; } for (let i = n0; i < fx.length; i++) fx[i].bold = true; }
 // Class starter sets hit softer by design (fewer, gentler parts); this lifts them to at least ~75% of the generic sets' damage.
 const SET_DMG = { rg: 3, mg: 4.5 };
 function onGear0(setId, inst) {
@@ -2312,7 +2316,7 @@ function muteBerserkBeat(e, inBar, absBar, toP, spd) {
   if (!e.charge && inBar === 0 && absBar % 2 === 0) { startCharge(e, toP, 60000 / Tone.Transport.bpm.value * 2); return; }   // two beats of wind-up
   if (e.charge) return;
   if (inBar === 8) { const n = 26, off = (absBar * 0.53) % 6.28; for (let i = 0; i < n; i++) eBullet(e.x, e.y, off + i * Math.PI * 2 / n, spd * 0.85, 10, "#ff4d6d", 7); }
-  if (inBar === 4 || inBar === 12) { for (let i = 0; i < 5; i++) eBullet(e.x, e.y, toP + (i - 2) * 0.14, spd * 1.15, 10, "#ff7a8f"); }
+  if (inBar === 4 || inBar === 12) { curSil = true; for (let i = 0; i < 5; i++) eBullet(e.x, e.y, toP + (i - 2) * 0.14, spd * 1.15, 10, "#ff7a8f"); curSil = false; }
   if (inBar === 0 && absBar % 4 === 1 && livingEnemies().length < 6) for (let i = 0; i < 2; i++) { const p = edgeSpot(); const h = spawnEnemy(Math.random() < 0.5 ? "hiss" : "pop", p.x, p.y, run.scale); h.on = true; }
 }
 // returns true while the Mute is handling its own movement
@@ -2419,10 +2423,10 @@ function enemyBeat(inBar, absBar) {
     } else if (e.type === "mute") {
       const p2 = e.hp < e.maxHp * 0.5;
       if (inBar === 0) { const n = p2 ? 22 : 16, off = (absBar * 0.37) % 6.28; for (let i = 0; i < n; i++) eBullet(e.x, e.y, off + i * Math.PI * 2 / n, spd * 0.7, 10, "#d6d0ff", 7); }
-      if (inBar === 4 || inBar === 8 || inBar === 12) { const n = p2 ? 5 : 3; for (let i = 0; i < n; i++) eBullet(e.x, e.y, toP + (i - (n - 1) / 2) * 0.16, spd * 1.05, 9, "#ff7a8f"); }
+      if (inBar === 4 || inBar === 8 || inBar === 12) { curSil = true; const n = p2 ? 5 : 3; for (let i = 0; i < n; i++) eBullet(e.x, e.y, toP + (i - (n - 1) / 2) * 0.16, spd * 1.05, 9, "#ff7a8f"); curSil = false; }
       if (inBar === 0 && absBar % 4 === 2 && livingEnemies().length < 7) for (let i = 0; i < (p2 ? 3 : 2); i++) { const s = edgeSpot(); const h = spawnEnemy("hiss", s.x, s.y, run.scale); h.on = true; fx.push({ k: "ring", x: s.x, y: s.y, r: 24, t: 0, life: .3, color: h.color }); }
       if (p2 && inBar === 12 && absBar % 4 === 3) e.tele = 1;
-      if (p2 && inBar === 0 && e.tele) { e.tele = 0; fx.push({ k: "wave", x: e.x, y: e.y, r: e.r, t: 0, life: 4, gap: toP + Math.PI + rnd(-0.6, 0.6), gw: 0.55, color: "#ffffff", hit: false }); banner("Silence wave", "Slip through the gap or dash through it"); }
+      if (p2 && inBar === 0 && e.tele) { e.tele = 0; fx.push({ k: "wave", x: e.x, y: e.y, r: e.r, t: 0, life: 4, gap: toP + Math.PI + rnd(-0.6, 0.6), gw: 0.55, color: "#ffffff", hit: false }); banner("Silence wave", "A hit mutes the whole band. Slip through the gap or dash it"); }
       if (!e.p2 && p2) { e.p2 = true; banner("The Mute is furious", "Silence waves incoming"); }
     }
   }
@@ -2447,6 +2451,7 @@ function newRun() {
   P.maxHp = hp; P.hp = hp; P.x = AW / 2; P.y = AH / 2; P.hitUntil = 0; P.gongUntil = 0;
   enemies = []; shots = []; bullets = []; fx = []; texts = [];
   for (const s of STEMS) { s.silenced = 0; stemOff(s.id, true); }
+  muteBar = -1;
   equipped.clear(); for (const k in gearOrder) delete gearOrder[k];
   cooldownUntil = 0; invulnUntil = 0;
   baseBpm = 128; resetAudio();
@@ -2695,7 +2700,7 @@ function restoreMix() {
 // A new run must not inherit half-finished audio from the last one (special windup or solo, duel, ducking, silences, tempo ramps)
 function resetAudio() {
   specialPending = false; specialPhase = null; specialAbort = false; specialSet = null; specialCrash = false;
-  fullSet = null; setEntry = false; mixLoud = false; recoverBar = -1; finale = null;
+  fullSet = null; setEntry = false; mixLoud = false; recoverBar = -1; finale = null; muteBar = -1;
   for (const s of STEMS) { s.silenced = 0; s.dropped = false; }
   if (!nodes) return;
   const t = Tone.now();
@@ -2890,6 +2895,24 @@ function silence() {
   const t = nextLine("8n"); ramp(v.fader.gain, 0, t, 0.04); setState(v, "dropped", t);
   banner("Silenced: " + v.power, "Back in 4 bars");
 }
+// The Mute's silence wave (the ring with a gap): a FULL mute. Every layer, the pilot drums and every set piece go
+// silent for 2 bars, and nothing you play fires while the band is cut. Only the quiet base pulse keeps time.
+const fullyMuted = () => muteBar >= 0;
+function fullMute() {
+  if (specialPhase) { dropout(2); return; }   // never break a special mid-solo
+  const curBar = Math.floor(Tone.Transport.ticks / (Tone.Transport.PPQ * 4));
+  muteBar = curBar + 3;
+  const t = nextLine("8n");
+  for (const s of layers()) if (s.wanted) { s.silenced = Math.max(s.silenced || 0, muteBar); s.dropped = true; ramp(s.fader.gain, 0, t, 0.04); setState(s, "dropped", t); }
+  const rock = byId("rock"); if (rock.wanted) ramp(rock.fader.gain, 0, t, 0.04);
+  for (const id in RT) ramp(RT[id].bus.gain, 0, t, 0.04);
+  texts.push({ x: P.x, y: P.y - 44, s: "MUTED", t: 0, color: "#d6d0ff" });
+  banner("Full mute", "The whole band is cut for 2 bars");
+}
+function endFullMute(time) {
+  muteBar = -1;
+  const rock = byId("rock"); if (rock.wanted) ramp(rock.fader.gain, 1, time, 0.012, time);
+}
 function unsilence(time, absBar) {
   for (const s of layers()) if (s.silenced && absBar >= s.silenced) {
     s.silenced = 0;
@@ -2904,7 +2927,7 @@ function damagePlayer(dmg, src, sil, force) {
   texts.push({ x: P.x, y: P.y - 30, s: "-" + Math.round(taken), t: 0, color: "#ff5c8a" });
   if (nodes) nodes.hitfx.triggerAttackRelease("8n", Tone.now() + 0.01, 0.9);
   shake(7); hitFlash = 1;
-  dropout(src === "wave" ? 2 : 1);
+  if (src === "wave") fullMute(); else dropout(1);
   if (sil) silence();
   if (P.hp <= 0) { P.hp = 0; endRun(false); }
   return true;
@@ -2994,7 +3017,7 @@ function update(dt) {
     else if (e.type === "mute") { const tx = AW / 2 + Math.cos(e.wob * 0.5) * AW * 0.28, ty = AH * 0.25 + Math.sin(e.wob * 0.8) * 50; e.x += (tx - e.x) * edt; e.y += (ty - e.y) * edt; }
     else { e.x += Math.cos(a) * e.spd * edt; e.y += Math.sin(a) * e.spd * edt; }
     e.x = clamp(e.x, e.r, AW - e.r); e.y = clamp(e.y, e.r, AH - e.r);
-    if (d < e.r * 0.85 + HURT + 3 && !(e.type === "mute" && (e.stage || 1) >= 2)) damagePlayer(e.dmg, "touch", e.silencer);
+    if (d < e.r * 0.85 + HURT + 3 && !(e.type === "mute" && (e.stage || 1) >= 2)) damagePlayer(e.dmg, "touch", e.silencer || e.type === "mute");
   }
   for (let i = 0; i < enemies.length; i++) for (let j = i + 1; j < enemies.length; j++) {
     const a = enemies[i], b = enemies[j]; if (!a.alive || !b.alive) continue;
@@ -3387,7 +3410,7 @@ showHub();
 requestAnimationFrame(frame);
 document.addEventListener("visibilitychange", () => { if (document.hidden && run && run.mode === "fight" && !paused) togglePause(); });
 
-window.__game = { get run() { return run; }, get nodes() { return nodes; }, RT, get amb() { return amb; }, get lensFx() { return lensFx; }, get finale() { return finale; }, muteBreak, silence, slotStrip, buildRoom, get fx() { return fx; }, damagePlayer, get enemies() { return enemies; }, P, STEMS, byId, newRun, startAudio, startRoom, showChoices, pick, equipped, applyCard, save, SETS, PIECE, get bpm() { return Tone.Transport.bpm.value; }, get specialPhase() { return specialPhase; }, get specialSet() { return specialSet; }, triggerSpecial, endRun, membersOf };
+window.__game = { get muteBar() { return muteBar; }, fullMute, get run() { return run; }, get nodes() { return nodes; }, RT, get amb() { return amb; }, get lensFx() { return lensFx; }, get finale() { return finale; }, muteBreak, silence, slotStrip, buildRoom, get fx() { return fx; }, damagePlayer, get enemies() { return enemies; }, P, STEMS, byId, newRun, startAudio, startRoom, showChoices, pick, equipped, applyCard, save, SETS, PIECE, get bpm() { return Tone.Transport.bpm.value; }, get specialPhase() { return specialPhase; }, get specialSet() { return specialSet; }, triggerSpecial, endRun, membersOf };
 })();
 </script>
 
